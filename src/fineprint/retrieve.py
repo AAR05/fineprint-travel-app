@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from . import config
-from .index import chroma_collection, embed_query, load_all
+from .index import chroma_collection, embed_query, load_all, scoped_bm25
 from .ingest import Chunk, load_registry
 
 
@@ -59,15 +59,35 @@ class Retrieval:
     detected: list[str] = field(default_factory=list)
 
 
+NAME_STOPWORDS = {"of", "the", "best", "and", "discovery", "experience", "highlights", "indias", "india",
+                  # generic trip-name words: on their own they don't identify one trip
+                  "adventure", "explorer", "family", "holiday", "teenagers", "premium", "real", "epic", "essential",
+                  "ultimate", "complete", "short", "break", "independent", "trek", "trekking", "uncovered",
+                  "traveller", "food", "rail", "railway", "walking", "hiking", "cycle", "city", "village", "route",
+                  "coast", "garden", "valley", "islands", "mountains", "safari", "game", "parks", "carnival"}
+
+
+@lru_cache(maxsize=1)
+def _distinctive_words() -> dict[str, list[str]]:
+    """Words that appear in exactly one trip name (so they identify that trip), per package."""
+    names = {pid: set(re.findall(r"[a-z]+", r["package_name"].lower().replace("'", "")))
+             for pid, r in load_registry().items()}
+    df: dict[str, int] = {}
+    for ws in names.values():
+        for w in ws:
+            df[w] = df.get(w, 0) + 1
+    return {pid: [w for w in ws if df[w] == 1 and w not in NAME_STOPWORDS and len(w) > 2] for pid, ws in names.items()}
+
+
 def detect_packages(question: str) -> list[str]:
-    """Find packages named in the question by trip code, full name or distinctive name words."""
+    """Find packages named in the question by trip code, full name or a name word unique to one trip."""
     q = question.lower()
     found = []
+    distinctive = _distinctive_words()
     for pid, row in load_registry().items():
         name = row["package_name"].lower().replace("'", "")
-        words = [w for w in re.findall(r"[a-z]+", name) if w not in {"of", "the", "best", "and", "discovery", "experience", "highlights", "indias", "india"}]
         if row["package_code"].lower() in re.findall(r"[a-z0-9]+", q) or name in q.replace("'", "") \
-                or any(re.search(rf"\b{re.escape(w)}\b", q) for w in words):
+                or any(re.search(rf"\b{re.escape(w)}\b", q) for w in distinctive[pid]):
             found.append(pid)
     if not found and re.search(r"\bindia\b", q):
         found = [pid for pid, r in load_registry().items() if "india" in r["package_name"].lower()]
@@ -90,7 +110,7 @@ def retrieve(question: str, package_ids: list[str] | None = None, top_k: int = c
     k_lex = config.RERANK_CANDIDATES if config.RERANK_MODEL else config.BM25_TOP_K
     res = col.query(query_embeddings=[embed_query(question)], n_results=k_dense, where=where)
     dense = list(zip(res["ids"][0], [1.0 - d for d in res["distances"][0]]))
-    lexical = bm25.search(question, allowed, k_lex)
+    lexical = (scoped_bm25(frozenset(allowed)) if allowed else bm25).search(question, None, k_lex)
 
     scores: dict[str, float] = {}
     for rank, (cid, _) in enumerate(dense, start=1):

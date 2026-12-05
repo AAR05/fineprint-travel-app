@@ -115,7 +115,9 @@ def cited_numbers(text: str) -> set[int]:
     return {int(n) for group in CITE_GROUP.findall(text) for n in re.findall(r"\d+", group)}
 
 
-def answer(question: str, package_ids: list[str] | None = None, prompt_version: str | None = None) -> Answer:
+def answer(question: str, package_ids: list[str] | None = None, prompt_version: str | None = None,
+           retrieval: Retrieval | None = None, operator_url: str = OPERATOR_URL) -> Answer:
+    """retrieval: pass one already made (pages a user added by link); otherwise the indexed corpus is searched."""
     version = prompt_version or config.PROMPT_VERSION
     question = question.strip()
     t0 = time.perf_counter()
@@ -124,10 +126,10 @@ def answer(question: str, package_ids: list[str] | None = None, prompt_version: 
     if reason:
         return Answer(question, "declined",
                       f"{reason} FinePrint only reports what the indexed trip documents say. "
-                      f"Please check the official Intrepid site: {OPERATOR_URL}",
+                      f"Please check the operator's official site: {operator_url}",
                       reason="out_of_scope", prompt_version=version, latency_s=time.perf_counter() - t0)
 
-    ret = retrieve(question, package_ids)
+    ret = retrieval if retrieval is not None else retrieve(question, package_ids)
     if not ret.hits or ret.best_similarity < config.MIN_RELEVANCE:
         return Answer(question, "declined",
                       "I couldn't find anything about this in the indexed trip documents, so I won't guess.",

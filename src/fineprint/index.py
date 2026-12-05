@@ -83,6 +83,14 @@ class BM25Index:
         return out
 
 
+@lru_cache(maxsize=64)
+def scoped_bm25(package_ids: frozenset[str]) -> BM25Index:
+    """BM25 over only the trips in scope (plus policies). Word statistics then come from the passages actually
+    searched, so adding unrelated trips to the corpus cannot change how a question about one trip is ranked."""
+    chunks, _ = load_all()
+    return BM25Index([c for c in chunks.values() if (c.package_id or "POLICY") in package_ids])
+
+
 @lru_cache(maxsize=1)
 def load_all() -> tuple[dict[str, Chunk], BM25Index]:
     chunks = load_chunks()

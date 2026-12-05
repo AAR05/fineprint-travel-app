@@ -66,7 +66,8 @@ def load_backend():
 
 def source_card(i: int, hit, cited: bool) -> None:
     c = hit.chunk
-    scope = c.package_name if c.package_id else "General booking conditions (all trips)"
+    scope = (f"Page you added ({c.package_name})" if c.source_type == "live_page" else
+             c.package_name if c.package_id else "General booking conditions (all trips)")
     label = f"{'✅ ' if cited else ''}[C{i}] {c.source_title} — {c.section}"
     with st.expander(label, expanded=cited):
         st.caption(f"Scope: {scope} · Retrieved {c.retrieved_at[:10]} · "
@@ -79,7 +80,8 @@ def source_card(i: int, hit, cited: bool) -> None:
 
 # ---------- sidebar ----------
 st.sidebar.title("FinePrint Travel")
-st.sidebar.caption("Evidence-backed answers about what Intrepid Travel tour packages include and exclude.")
+st.sidebar.caption("Evidence-backed answers about what tour packages include and exclude: the indexed Intrepid "
+                   "trips, or any trip page you add by link below.")
 
 try:
     registry, n_chunks = load_backend()
@@ -92,6 +94,40 @@ except Exception as exc:  # empty or missing corpus
 names = {pid: f"{row['package_name']} ({row['package_code']}, {row['duration_days']} days)" for pid, row in registry.items()}
 selected = st.sidebar.multiselect("Limit to packages (optional)", list(names), format_func=names.get,
                                   help="Leave empty to let FinePrint detect the trip named in your question.")
+st.sidebar.divider()
+st.sidebar.subheader("Add a trip from a link")
+st.sidebar.caption("Paste a tour-package page from any operator. FinePrint scrapes it now, indexes it for this "
+                   "visit only, and answers from it with citations. Sites that block automated readers, forbid it in "
+                   "robots.txt, or load their text with JavaScript are refused with the reason.")
+pages = st.session_state.setdefault("live_pages", [])
+with st.sidebar.form("add_link", clear_on_submit=True):
+    link = st.text_input("Trip page link", placeholder="https://www.intrepidtravel.com/…")
+    add = st.form_submit_button("Scrape and index")
+if add and link.strip():
+    from fineprint.live import ScrapeError, embed_page, scrape
+
+    if len(pages) >= config.LIVE_PAGE_LIMIT:
+        st.sidebar.warning(f"Up to {config.LIVE_PAGE_LIMIT} added pages per visit. Remove one first.")
+    else:
+        try:
+            with st.sidebar.status("Checking robots.txt, fetching and indexing…") as box:
+                page = embed_page(scrape(link))
+                if any(p.package_id == page.package_id for p in pages):
+                    box.update(label="That page is already added.", state="complete")
+                else:
+                    pages.append(page)
+                    box.update(label=f"Added: {page.title} ({len(page.chunks)} passages)", state="complete")
+        except ScrapeError as exc:
+            st.sidebar.error(str(exc))
+        except Exception as exc:  # never crash the app on a bad page
+            st.sidebar.error(f"Couldn't read that page ({type(exc).__name__}).")
+for i, pg in enumerate(list(pages)):
+    c1, c2 = st.sidebar.columns([5, 1])
+    c1.caption(f"**{pg.title}**  
+{len(pg.chunks)} passages · [{pg.url[:45]}…]({pg.url})")
+    if c2.button("✕", key=f"rm{pg.package_id}", help="Remove this page"):
+        pages.remove(pg)
+        st.rerun()
 st.sidebar.divider()
 st.sidebar.markdown(f"**Corpus:** {len(registry)} packages, {n_chunks} passages  \n"
                     f"**Retrieval:** bge-small + BM25"
@@ -108,7 +144,8 @@ if not config.GEMINI_API_KEY:
 
 # ---------- main ----------
 st.title("What does this trip really include?")
-st.caption("Answers come only from the indexed Intrepid package pages and booking conditions. "
+st.caption("Answers come only from the indexed Intrepid package pages and booking conditions, or from trip pages "
+           "you add by link (sidebar). "
            "If the documents don't say, FinePrint says so instead of guessing. Always confirm with the operator before booking.")
 
 linked = st.query_params.get("q", "")  # shareable link: ?q=<question> asks it on load
@@ -118,6 +155,12 @@ cols = st.columns(3)
 for i, ex in enumerate(EXAMPLES):
     if cols[i % 3].button(ex, key=f"ex{i}", use_container_width=True):
         st.session_state.question = ex
+
+source_mode = "indexed"
+if pages:
+    source_mode = st.radio("Answer from", ["indexed", "links"], horizontal=True,
+                           format_func={"indexed": f"Indexed trips ({len(registry)})",
+                                        "links": f"Pages you added ({len(pages)})"}.get, index=1)
 
 with st.form("ask"):
     question = st.text_input("Your question", key="question", placeholder="e.g. Are internal flights included on India South & North?")
@@ -136,7 +179,11 @@ elif submitted:
 
     st.session_state.asked = st.session_state.get("asked", 0) + 1
     with st.spinner("Searching the trip documents and checking the evidence…"):
-        ans = answer(question, selected or None)
+        if source_mode == "links":
+            from fineprint.live import retrieve_live
+            ans = answer(question, retrieval=retrieve_live(question, pages), operator_url=pages[0].url)
+        else:
+            ans = answer(question, selected or None)
 
     kind, title = STATUS_STYLE[ans.status]
     getattr(st, kind)(f"**{title}**")
@@ -155,7 +202,9 @@ elif submitted:
     ret = ans.retrieval
     if ret:
         meta = []
-        if ret.detected:
+        if source_mode == "links":
+            meta.append("searched pages you added: " + ", ".join(p.title for p in pages))
+        elif ret.detected:
             meta.append("detected trip: " + ", ".join(registry[p]["package_name"] for p in ret.detected))
         elif ret.package_ids:
             meta.append("searched: " + ", ".join(registry[p]["package_name"] for p in ret.package_ids if p in registry))

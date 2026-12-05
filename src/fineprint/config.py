@@ -58,3 +58,5 @@ LLM_RETRIES = 2
 # Public hosting: questions one browser session may ask (0 = unlimited; the cloud image sets it to protect the
 # shared free-tier Gemini quota).
 SESSION_QUESTION_LIMIT = int(os.getenv("SESSION_QUESTION_LIMIT", "0"))
+# Live scraping: pages one browser session may add from links (keeps the public app light and polite).
+LIVE_PAGE_LIMIT = int(os.getenv("LIVE_PAGE_LIMIT", "5"))

@@ -139,8 +139,9 @@ def _windows(lines: list[str], max_words: int, overlap: int) -> list[list[str]]:
     return windows
 
 
-def chunk_document(src: dict, package_name: str) -> list[Chunk]:
-    html = (config.ROOT / src["local_path"]).read_text(encoding="utf-8", errors="replace")
+def chunk_document(src: dict, package_name: str, html: str | None = None) -> list[Chunk]:
+    if html is None:  # indexed corpus: read the saved page; live pages pass their HTML directly
+        html = (config.ROOT / src["local_path"]).read_text(encoding="utf-8", errors="replace")
     sections = parse_sections(html)
     doc_label = package_name or src["source_title"]
 
