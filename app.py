@@ -1,0 +1,173 @@
+"""FinePrint Travel: ask what a tour package really includes, with every answer tied to its source.
+
+Run:  .venv/Scripts/streamlit run app.py
+"""
+
+from __future__ import annotations
+
+import sys
+import warnings
+from pathlib import Path
+
+import streamlit as st
+
+warnings.filterwarnings("ignore")
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+
+from fineprint import config  # noqa: E402
+
+st.set_page_config(page_title="FinePrint Travel", page_icon="🔎", layout="wide")
+
+if not config.GEMINI_API_KEY:  # Streamlit Community Cloud: the key lives in the app's Secrets, not in .env
+    try:
+        config.GEMINI_API_KEY = st.secrets.get("GEMINI_API_KEY", "")
+    except Exception:  # no secrets file locally
+        pass
+
+EXAMPLES = [
+    "How many breakfasts are included on India South & North?",
+    "Are national park entrance fees included on Best of Western USA?",
+    "Are dinners included on Costa Rica Experience?",
+    "What happens if I cancel 30 days before departure?",
+    "Does every hotel on Highlights of Thailand have free Wi-Fi?",
+    "Book me on Iceland Discovery for next June.",
+]
+
+STATUS_STYLE = {
+    "answered": ("success", "Answered from the documents"),
+    "declined": ("warning", "Not answered — see why below"),
+    "error": ("error", "Could not generate an answer"),
+}
+DECLINE_REASON = {
+    "out_of_scope": "Outside what FinePrint can do (bookings, live prices or availability, visa decisions).",
+    "low_relevance": f"No indexed passage was close enough to the question (best match below {config.MIN_RELEVANCE}).",
+    "not_in_evidence": "The model read the retrieved passages and found they don't establish an answer.",
+    "no_valid_citation": "The model's answer did not cite a retrieved passage, so it is withheld.",
+}
+
+
+@st.cache_resource(show_spinner="Loading the index and embedding model…")
+def load_backend():
+    """Returns (registry, chunk_count) or raises if the corpus has not been built."""
+    from fineprint.index import chroma_collection, load_all
+    from fineprint.ingest import load_registry
+
+    if not config.CHUNKS.exists():
+        raise FileNotFoundError("data/processed/chunks.jsonl is missing")
+    chunks, _ = load_all()
+    count = chroma_collection().count()
+    if config.RERANK_MODEL:  # load once at startup so the first question isn't slow
+        from fineprint.retrieve import reranker
+        reranker(config.RERANK_MODEL)
+    if not chunks or count == 0:
+        raise FileNotFoundError("the vector index is empty")
+    return load_registry(), count
+
+
+def source_card(i: int, hit, cited: bool) -> None:
+    c = hit.chunk
+    scope = c.package_name if c.package_id else "General booking conditions (all trips)"
+    label = f"{'✅ ' if cited else ''}[C{i}] {c.source_title} — {c.section}"
+    with st.expander(label, expanded=cited):
+        st.caption(f"Scope: {scope} · Retrieved {c.retrieved_at[:10]} · "
+                   f"similarity {hit.similarity:.2f}" if hit.similarity is not None else
+                   f"Scope: {scope} · Retrieved {c.retrieved_at[:10]} · keyword match")
+        st.markdown(f"[{c.canonical_url}]({c.canonical_url})")
+        excerpt = c.body if len(c.body) <= 1200 else c.body[:1200] + " …"
+        st.text(excerpt)
+
+
+# ---------- sidebar ----------
+st.sidebar.title("FinePrint Travel")
+st.sidebar.caption("Evidence-backed answers about what Intrepid Travel tour packages include and exclude.")
+
+try:
+    registry, n_chunks = load_backend()
+except Exception as exc:  # empty or missing corpus
+    st.title("FinePrint Travel")
+    st.error(f"The document index isn't ready ({exc}). Build it first:\n\n"
+             "`.venv/Scripts/python scripts/build_index.py`")
+    st.stop()
+
+names = {pid: f"{row['package_name']} ({row['package_code']}, {row['duration_days']} days)" for pid, row in registry.items()}
+selected = st.sidebar.multiselect("Limit to packages (optional)", list(names), format_func=names.get,
+                                  help="Leave empty to let FinePrint detect the trip named in your question.")
+st.sidebar.divider()
+st.sidebar.markdown(f"**Corpus:** {len(registry)} packages, {n_chunks} passages  \n"
+                    f"**Retrieval:** bge-small + BM25"
+                    f"{' → bge-reranker' if config.RERANK_MODEL else ''}, top {config.FINAL_TOP_K}  \n"
+                    f"**Model:** `{config.GEMINI_MODEL}` · prompt `{config.PROMPT_VERSION}`")
+if config.CLOUD_LITE and not config.RERANK_MODEL:
+    st.sidebar.caption("Cloud version: the reranker is off to fit free hosting memory, so retrieval is slightly "
+                       "weaker than the evaluated system (which runs locally with it).")
+if config.SESSION_QUESTION_LIMIT:
+    st.sidebar.caption(f"Public demo: up to {config.SESSION_QUESTION_LIMIT} questions per visit (shared free API quota).")
+if not config.GEMINI_API_KEY:
+    st.sidebar.warning("No GEMINI_API_KEY (in .env locally, or in the app's Secrets in the cloud): retrieval still "
+                       "works and sources are shown, but no answer is generated.")
+
+# ---------- main ----------
+st.title("What does this trip really include?")
+st.caption("Answers come only from the indexed Intrepid package pages and booking conditions. "
+           "If the documents don't say, FinePrint says so instead of guessing. Always confirm with the operator before booking.")
+
+linked = st.query_params.get("q", "")  # shareable link: ?q=<question> asks it on load
+if "question" not in st.session_state:
+    st.session_state.question = linked
+cols = st.columns(3)
+for i, ex in enumerate(EXAMPLES):
+    if cols[i % 3].button(ex, key=f"ex{i}", use_container_width=True):
+        st.session_state.question = ex
+
+with st.form("ask"):
+    question = st.text_input("Your question", key="question", placeholder="e.g. Are internal flights included on India South & North?")
+    submitted = st.form_submit_button("Ask", type="primary")
+if linked and not st.session_state.get("linked_done"):
+    st.session_state.linked_done = True
+    question, submitted = linked, True
+
+if submitted and not question.strip():
+    st.info("Type a question or pick an example above.")
+elif submitted and config.SESSION_QUESTION_LIMIT and st.session_state.get("asked", 0) >= config.SESSION_QUESTION_LIMIT:
+    st.warning(f"**Question limit reached** ({config.SESSION_QUESTION_LIMIT} per visit). This public demo runs on a "
+               "free API quota shared by everyone; please come back later.")
+elif submitted:
+    from fineprint.generate import answer
+
+    st.session_state.asked = st.session_state.get("asked", 0) + 1
+    with st.spinner("Searching the trip documents and checking the evidence…"):
+        ans = answer(question, selected or None)
+
+    kind, title = STATUS_STYLE[ans.status]
+    getattr(st, kind)(f"**{title}**")
+    if ans.status == "error":
+        if ans.reason == "rate_limit":
+            st.write("The free Gemini quota is used up for now. The passages FinePrint found are below; try again later.")
+        elif ans.reason == "missing_key":
+            st.write("No Gemini API key is configured. Here is what retrieval found:")
+        else:
+            st.write(ans.text)
+    else:
+        st.markdown(ans.text)
+        if ans.status == "declined":
+            st.caption(DECLINE_REASON.get(ans.reason, ans.reason))
+
+    ret = ans.retrieval
+    if ret:
+        meta = []
+        if ret.detected:
+            meta.append("detected trip: " + ", ".join(registry[p]["package_name"] for p in ret.detected))
+        elif ret.package_ids:
+            meta.append("searched: " + ", ".join(registry[p]["package_name"] for p in ret.package_ids if p in registry))
+        else:
+            meta.append("searched all packages")
+        meta.append(f"best similarity {ret.best_similarity:.2f}")
+        meta.append(f"{ans.latency_s:.1f}s")
+        st.caption(" · ".join(meta))
+
+        if ret.hits and ans.reason != "low_relevance":
+            st.subheader("Sources")
+            cited_ids = {h.chunk.chunk_id for h in ans.cited}
+            st.caption("✅ = cited in the answer. Expand any passage to read the exact text.")
+            for i, h in enumerate(ret.hits, start=1):
+                source_card(i, h, h.chunk.chunk_id in cited_ids)

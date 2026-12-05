@@ -1,0 +1,9 @@
+package_id,package_code,package_name,destination_region,duration_days,operator,booking_market,currency,package_url,active
+PKG_001,HHSZC,India South & North,South Asia (India),29,Intrepid Travel,US storefront / International conditions,USD,https://www.intrepidtravel.com/us/india/india-south-north-175929,true
+PKG_002,HHSN,India's Golden Triangle,South Asia (India),8,Intrepid Travel,US storefront / International conditions,USD,https://www.intrepidtravel.com/us/india/indias-golden-triangle-174227,true
+PKG_003,PZKAC,Best of Australia,Oceania (Australia),13,Intrepid Travel,US storefront / International conditions,USD,https://www.intrepidtravel.com/us/australia/best-australia-176295,true
+PKG_004,TTKK,Highlights of Thailand,Southeast Asia (Thailand),10,Intrepid Travel,US storefront / International conditions,USD,https://www.intrepidtravel.com/us/thailand/highlights-thailand-174169,true
+PKG_005,QVSS,Costa Rica Experience,Central America (Costa Rica),8,Intrepid Travel,US storefront / International conditions,USD,https://www.intrepidtravel.com/us/costa-rica/costa-rica-experience-174243,true
+PKG_006,SSEPC,Best of Western USA,North America (USA),13,Intrepid Travel,US storefront / International conditions,USD,https://www.intrepidtravel.com/us/united-states/best-western-usa-176126,true
+PKG_007,ZMSW,Mainland Greece Discovery,Europe (Greece),8,Intrepid Travel,US storefront / International conditions,USD,https://www.intrepidtravel.com/us/greece/mainland-greece-discovery-174359,true
+PKG_008,BMSI,Iceland Discovery,Europe (Iceland),8,Intrepid Travel,US storefront / International conditions,USD,https://www.intrepidtravel.com/us/iceland/iceland-discovery-174424,true

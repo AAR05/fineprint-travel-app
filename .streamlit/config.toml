@@ -1,0 +1,6 @@
+# Cloud copy: no server.address here (the host decides); light theme as locally.
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
