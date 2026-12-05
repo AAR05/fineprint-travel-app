@@ -123,8 +123,7 @@ if add and link.strip():
             st.sidebar.error(f"Couldn't read that page ({type(exc).__name__}).")
 for i, pg in enumerate(list(pages)):
     c1, c2 = st.sidebar.columns([5, 1])
-    c1.caption(f"**{pg.title}**  
-{len(pg.chunks)} passages · [{pg.url[:45]}…]({pg.url})")
+    c1.caption(f"**{pg.title}**  \n{len(pg.chunks)} passages · [{pg.url[:45]}…]({pg.url})")
     if c2.button("✕", key=f"rm{pg.package_id}", help="Remove this page"):
         pages.remove(pg)
         st.rerun()
