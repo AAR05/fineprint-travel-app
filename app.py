@@ -5,6 +5,7 @@ Run:  .venv/Scripts/streamlit run app.py
 
 from __future__ import annotations
 
+import html
 import sys
 import warnings
 from pathlib import Path
@@ -17,6 +18,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 from fineprint import config  # noqa: E402
 
 st.set_page_config(page_title="FinePrint Travel", page_icon="🔎", layout="wide")
+
+st.markdown("""
+<style>
+.block-container {padding-top: 2.2rem; max-width: 1180px;}
+#MainMenu, footer {visibility: hidden;}
+.fp-hero {background: linear-gradient(135deg, #0F766E 0%, #134E4A 100%); color: #fff; border-radius: 1rem;
+          padding: 1.6rem 2rem 1.4rem; margin-bottom: 1.4rem; box-shadow: 0 6px 22px rgba(15,118,110,.18);}
+.fp-eyebrow {letter-spacing: .18em; font-size: .75rem; font-weight: 700; opacity: .85; text-transform: uppercase;}
+.fp-hero h1 {color: #fff !important; font-family: Georgia, "Times New Roman", serif; font-size: 2.3rem;
+             margin: .25rem 0 .4rem; padding: 0; line-height: 1.15;}
+.fp-hero p {opacity: .92; font-size: 1.02rem; margin: 0 0 .9rem; max-width: 52rem;}
+.fp-stats {display: flex; gap: .5rem; flex-wrap: wrap;}
+.fp-stat {background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25); border-radius: 999px;
+          padding: .22rem .8rem; font-size: .85rem;}
+.fp-label {font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; color: #5B6B66; font-weight: 700;
+           margin: .4rem 0 .35rem;}
+.fp-chips {display: flex; gap: .4rem; flex-wrap: wrap; margin: .2rem 0 .3rem;}
+.fp-chip {background: #EEF3F1; border: 1px solid #DDE3E0; color: #34433F; border-radius: 999px;
+          padding: .15rem .65rem; font-size: .8rem;}
+.fp-status {display: inline-block; font-weight: 700; border-radius: 999px; padding: .25rem .85rem;
+            font-size: .9rem; margin-bottom: .5rem;}
+.fp-answered {background: #DCFCE7; color: #166534;}
+.fp-declined {background: #FEF3C7; color: #92400E;}
+.fp-error {background: #FEE2E2; color: #991B1B;}
+div[data-testid="stButton"] button {text-align: left; min-height: 3.1rem;}
+section[data-testid="stSidebar"] h1 {font-family: Georgia, serif;}
+</style>
+""", unsafe_allow_html=True)
 
 if not config.GEMINI_API_KEY:  # Streamlit Community Cloud: the key lives in the app's Secrets, not in .env
     try:
@@ -34,10 +63,15 @@ EXAMPLES = [
 ]
 
 STATUS_STYLE = {
-    "answered": ("success", "Answered from the documents"),
-    "declined": ("warning", "Not answered — see why below"),
-    "error": ("error", "Could not generate an answer"),
+    "answered": ("✓", "Answered from the documents"),
+    "declined": ("⚠", "Not answered — see why below"),
+    "error": ("✕", "Could not generate an answer"),
 }
+
+
+def chips(items: list[str]) -> None:
+    st.markdown('<div class="fp-chips">' + "".join(f'<span class="fp-chip">{html.escape(t)}</span>' for t in items)
+                + "</div>", unsafe_allow_html=True)
 DECLINE_REASON = {
     "out_of_scope": "Outside what FinePrint can do (bookings, live prices or availability, visa decisions).",
     "low_relevance": f"No indexed passage was close enough to the question (best match below {config.MIN_RELEVANCE}).",
@@ -67,19 +101,22 @@ def load_backend():
 def source_card(i: int, hit, cited: bool) -> None:
     c = hit.chunk
     scope = (f"Page you added ({c.package_name})" if c.source_type == "live_page" else
+             f"Document you uploaded ({c.source_title})" if c.source_type == "uploaded_doc" else
              c.package_name if c.package_id else "General booking conditions (all trips)")
     label = f"{'✅ ' if cited else ''}[C{i}] {c.source_title} — {c.section}"
+    when = "Uploaded" if c.source_type == "uploaded_doc" else "Retrieved"
     with st.expander(label, expanded=cited):
-        st.caption(f"Scope: {scope} · Retrieved {c.retrieved_at[:10]} · "
+        st.caption(f"Scope: {scope} · {when} {c.retrieved_at[:10]} · "
                    f"similarity {hit.similarity:.2f}" if hit.similarity is not None else
-                   f"Scope: {scope} · Retrieved {c.retrieved_at[:10]} · keyword match")
-        st.markdown(f"[{c.canonical_url}]({c.canonical_url})")
+                   f"Scope: {scope} · {when} {c.retrieved_at[:10]} · keyword match")
+        if c.canonical_url:
+            st.markdown(f"[{c.canonical_url}]({c.canonical_url})")
         excerpt = c.body if len(c.body) <= 1200 else c.body[:1200] + " …"
         st.text(excerpt)
 
 
 # ---------- sidebar ----------
-st.sidebar.title("FinePrint Travel")
+st.sidebar.title("🔎 FinePrint Travel")
 st.sidebar.caption("Evidence-backed answers about what tour packages include and exclude: the indexed Intrepid "
                    "trips, or any trip page you add by link below.")
 
@@ -121,14 +158,50 @@ if add and link.strip():
             st.sidebar.error(str(exc))
         except Exception as exc:  # never crash the app on a bad page
             st.sidebar.error(f"Couldn't read that page ({type(exc).__name__}).")
+st.sidebar.subheader("Add your own documents")
+st.sidebar.caption("Upload trip documents you have (an operator's itinerary PDF, booking terms, a quote in Word, "
+                   "notes). FinePrint reads them in memory for this visit only, never saves them, and answers from "
+                   "them with citations. PDF, Word (.docx), .txt, .md or saved .html; scanned PDFs can't be read.")
+with st.sidebar.form("add_docs", clear_on_submit=True):
+    files = st.file_uploader("Documents", type=["pdf", "docx", "txt", "md", "html", "htm"],
+                             accept_multiple_files=True, label_visibility="collapsed")
+    upload = st.form_submit_button("Read and index")
+if upload and files:
+    from fineprint.live import ScrapeError, embed_page
+    from fineprint.upload import read_upload
+
+    for f in files:
+        if len(pages) >= config.LIVE_PAGE_LIMIT:
+            st.sidebar.warning(f"Up to {config.LIVE_PAGE_LIMIT} added pages and documents per visit. "
+                               f"Skipped {f.name}; remove one first.")
+            continue
+        try:
+            with st.sidebar.status(f"Reading {f.name}…") as box:
+                page = read_upload(f.name, f.getvalue())
+                if any(p.package_id == page.package_id for p in pages):
+                    box.update(label=f"{f.name} is already added.", state="complete")
+                else:
+                    pages.append(embed_page(page))
+                    box.update(label=f"Added: {f.name} ({len(page.chunks)} passages)", state="complete")
+        except ScrapeError as exc:
+            st.sidebar.error(str(exc))
+        except Exception as exc:  # never crash the app on a bad file
+            st.sidebar.error(f"Couldn't read {f.name} ({type(exc).__name__}).")
 for i, pg in enumerate(list(pages)):
     c1, c2 = st.sidebar.columns([5, 1])
-    c1.caption(f"**{pg.title}**  \n{len(pg.chunks)} passages · [{pg.url[:45]}…]({pg.url})")
+    where = (f"📄 {pg.filename}" if pg.filename else f"[{pg.url[:45]}…]({pg.url})")
+    c1.caption(f"**{pg.title}**  \n{len(pg.chunks)} passages · {where}")
     if c2.button("✕", key=f"rm{pg.package_id}", help="Remove this page"):
         pages.remove(pg)
         st.rerun()
 st.sidebar.divider()
-st.sidebar.markdown(f"**Corpus:** {len(registry)} packages, {n_chunks} passages  \n"
+with st.sidebar.expander("How FinePrint answers", expanded=False):
+    st.markdown("1. **Scope rules**: bookings, live prices, availability and visa decisions are refused at once.\n"
+                "2. **Hybrid search**: meaning (embeddings) + exact words (BM25) find the best passages.\n"
+                "3. **Relevance floor**: if nothing is close enough, it says so instead of guessing.\n"
+                "4. **Grounded answer**: Gemini may only use the passages, and must cite them.\n"
+                "5. **Citation check**: an answer that cites nothing real is withheld.")
+st.sidebar.markdown(f"**Corpus:** {len(registry)} packages, {n_chunks:,} passages  \n"
                     f"**Retrieval:** bge-small + BM25"
                     f"{' → bge-reranker' if config.RERANK_MODEL else ''}, top {config.FINAL_TOP_K}  \n"
                     f"**Model:** `{config.GEMINI_MODEL}` · prompt `{config.PROMPT_VERSION}`")
@@ -142,14 +215,26 @@ if not config.GEMINI_API_KEY:
                        "works and sources are shown, but no answer is generated.")
 
 # ---------- main ----------
-st.title("What does this trip really include?")
-st.caption("Answers come only from the indexed Intrepid package pages and booking conditions, or from trip pages "
-           "you add by link (sidebar). "
-           "If the documents don't say, FinePrint says so instead of guessing. Always confirm with the operator before booking.")
+st.markdown(f"""
+<div class="fp-hero">
+  <div class="fp-eyebrow">FinePrint Travel · grounded trip Q&amp;A</div>
+  <h1>What does this trip really include?</h1>
+  <p>Answers come only from the indexed Intrepid package pages and booking conditions, or from trip pages and
+  documents you add yourself (sidebar). If the documents don't say, FinePrint says so instead of guessing. Always confirm with the
+  operator before booking.</p>
+  <div class="fp-stats">
+    <span class="fp-stat">🧳 {len(registry)} trips</span>
+    <span class="fp-stat">📄 {n_chunks:,} passages</span>
+    <span class="fp-stat">🔗 every answer cited</span>
+    <span class="fp-stat">🚫 no guessing</span>
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
 linked = st.query_params.get("q", "")  # shareable link: ?q=<question> asks it on load
 if "question" not in st.session_state:
     st.session_state.question = linked
+st.markdown('<div class="fp-label">Try an example</div>', unsafe_allow_html=True)
 cols = st.columns(3)
 for i, ex in enumerate(EXAMPLES):
     if cols[i % 3].button(ex, key=f"ex{i}", use_container_width=True):
@@ -159,7 +244,7 @@ source_mode = "indexed"
 if pages:
     source_mode = st.radio("Answer from", ["indexed", "links"], horizontal=True,
                            format_func={"indexed": f"Indexed trips ({len(registry)})",
-                                        "links": f"Pages you added ({len(pages)})"}.get, index=1)
+                                        "links": f"Pages and documents you added ({len(pages)})"}.get, index=1)
 
 with st.form("ask"):
     question = st.text_input("Your question", key="question", placeholder="e.g. Are internal flights included on India South & North?")
@@ -180,29 +265,32 @@ elif submitted:
     with st.spinner("Searching the trip documents and checking the evidence…"):
         if source_mode == "links":
             from fineprint.live import retrieve_live
-            ans = answer(question, retrieval=retrieve_live(question, pages), operator_url=pages[0].url)
+            op_url = next((p.url for p in pages if p.url), "the operator named in your documents")
+            ans = answer(question, retrieval=retrieve_live(question, pages), operator_url=op_url)
         else:
             ans = answer(question, selected or None)
 
-    kind, title = STATUS_STYLE[ans.status]
-    getattr(st, kind)(f"**{title}**")
-    if ans.status == "error":
-        if ans.reason == "rate_limit":
-            st.write("The free Gemini quota is used up for now. The passages FinePrint found are below; try again later.")
-        elif ans.reason == "missing_key":
-            st.write("No Gemini API key is configured. Here is what retrieval found:")
+    icon, title = STATUS_STYLE[ans.status]
+    with st.container(border=True):
+        st.markdown(f'<span class="fp-status fp-{ans.status}">{icon} {title}</span>', unsafe_allow_html=True)
+        st.markdown(f"**Q:** {question}")
+        if ans.status == "error":
+            if ans.reason == "rate_limit":
+                st.write("The free Gemini quota is used up for now. The passages FinePrint found are below; try again later.")
+            elif ans.reason == "missing_key":
+                st.write("No Gemini API key is configured. Here is what retrieval found:")
+            else:
+                st.write(ans.text)
         else:
-            st.write(ans.text)
-    else:
-        st.markdown(ans.text)
-        if ans.status == "declined":
-            st.caption(DECLINE_REASON.get(ans.reason, ans.reason))
+            st.markdown(ans.text)
+            if ans.status == "declined":
+                st.caption("Why: " + DECLINE_REASON.get(ans.reason, ans.reason))
 
     ret = ans.retrieval
     if ret:
         meta = []
         if source_mode == "links":
-            meta.append("searched pages you added: " + ", ".join(p.title for p in pages))
+            meta.append("searched what you added: " + ", ".join(p.filename or p.title for p in pages))
         elif ret.detected:
             meta.append("detected trip: " + ", ".join(registry[p]["package_name"] for p in ret.detected))
         elif ret.package_ids:
@@ -211,11 +299,11 @@ elif submitted:
             meta.append("searched all packages")
         meta.append(f"best similarity {ret.best_similarity:.2f}")
         meta.append(f"{ans.latency_s:.1f}s")
-        st.caption(" · ".join(meta))
+        chips(meta)
 
         if ret.hits and ans.reason != "low_relevance":
-            st.subheader("Sources")
             cited_ids = {h.chunk.chunk_id for h in ans.cited}
+            st.subheader(f"Sources · {len(cited_ids)} cited of {len(ret.hits)} retrieved")
             st.caption("✅ = cited in the answer. Expand any passage to read the exact text.")
             for i, h in enumerate(ret.hits, start=1):
                 source_card(i, h, h.chunk.chunk_id in cited_ids)

@@ -48,6 +48,7 @@ class LivePage:
     chunks: list[Chunk]
     words: int
     embeddings: list[list[float]] = field(default_factory=list)
+    filename: str = ""  # set for uploaded documents (url is then empty)
 
 
 def _check_public(url: str) -> None:

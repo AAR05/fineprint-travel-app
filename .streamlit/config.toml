@@ -3,4 +3,16 @@
 gatherUsageStats = false
 
 [theme]
-base = "light"
+base = "light"                    # readable on a projector, matches the deck screenshots
+primaryColor = "#0F766E"          # deep teal: buttons, links, focus
+backgroundColor = "#FBFAF7"       # warm paper white
+secondaryBackgroundColor = "#F1F4F2"
+textColor = "#1F2933"
+borderColor = "#DDE3E0"
+baseRadius = "0.6rem"
+font = "sans-serif"
+headingFont = "serif"             # editorial "fine print" headings
+showWidgetBorder = true
+
+[theme.sidebar]
+backgroundColor = "#F1F4F2"
